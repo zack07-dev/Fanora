@@ -1,47 +1,44 @@
 const $=id=>document.getElementById(id),all=s=>[...document.querySelectorAll(s)];
-const sb=window.SUPABASE_URL&&!SUPABASE_URL.includes('YOUR_')&&window.supabase?supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
-let t,user=null,me=null,mine=[],visitor=false,login=false;
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let t,user=null,me=null,creators=[],login=false,current=null;
 function toast(x){$('toast').textContent=x;clearTimeout(t);t=setTimeout(()=>$('toast').textContent='',4000)}
-const need=()=>sb?false:(toast('Database not connected: edit config.js'),true);
-const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
-const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
-const demo=[['LunaDream',14.99,'2.5M'],['SaraLove',12.99,'1.8M'],['BellaRose',11.99,'1.2M'],['EvaFox',9.99,'980K']].map(([name,price,f])=>({name,price,f}));
-function cards(list){all('.cards').forEach(g=>g.replaceChildren(...list.map(c=>{const b=el('div','box');const ph=el('div','ph');ph.dataset.k='c'+list.indexOf(c);b.append(ph,el('b','',c.name+(c.verified?' ✔':'')),el('p','',c.f?c.f+' followers':'Creator'),el('button','btn demo',`Subscribe $${c.price}/mo`));return b})))}
-let pics=load('pics',{});
-function paint(){all('.ph[data-k]').forEach(p=>{const k=p.dataset.k,l=el('label','up','⬆ Upload'),i=el('input');i.type='file';i.accept='image/*';l.append(i);p.replaceChildren(l);p.style.backgroundImage=pics[k]?`url(${pics[k]})`:'';
-i.onchange=()=>{const u=URL.createObjectURL(i.files[0]),img=new Image();img.onload=()=>{const r=Math.min(1,900/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=img.width*r;c.height=img.height*r;c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);pics[k]=c.toDataURL('image/jpeg',.75);save('pics',pics);paint()};img.src=u}})}
-function online(list){const one=c=>{const d=el('div','on1');d.append(el('div','av',c.name[0]),el('span','',c.name));return d};$('online').replaceChildren(...[...list,...list].map(one))}
-function gallery(){const g=$('gallery');if(!mine.length)return g.replaceChildren(el('p','','Nothing yet. Upload your first photo or video.'));
-g.replaceChildren(...mine.map(m=>{const b=el('div','box');let v;if(visitor&&m.vip)v=el('div','media','🔒 VIP only');else{v=el(m.kind==='video'?'video':'img','media');v.src=m.url||'';if(m.kind==='video')v.controls=true;else v.alt='Upload'}b.append(v,el('p','',m.vip?'👑 VIP':'🌍 Public'));
-if(!visitor){const a=el('button','btn',m.vip?'Make public':'Make VIP'),d=el('button','btn ghost','Delete');a.onclick=async()=>{const{error}=await sb.from('media').update({vip:!m.vip}).eq('id',m.id);if(error)return toast(error.message);refresh()};d.onclick=async()=>{const{error}=await sb.storage.from('media').remove([m.path]);if(error)return toast(error.message);await sb.from('media').delete().eq('id',m.id);refresh()};b.append(a,' ',d)}return b}))}
-async function refresh(){if(!sb)return gallery();
-user=(await sb.auth.getSession()).data.session?.user??null;me=null;mine=[];
-const{data:cr}=await sb.from('profiles').select('*').eq('role','creator').eq('verified',true);
-if(cr?.length){cards(cr);online(cr);paint()}
-if(user){me=(await sb.from('profiles').select('*').eq('id',user.id).single()).data;
-const{data}=await sb.from('media').select('*').eq('creator',user.id).order('created_at',{ascending:false});
-mine=await Promise.all((data||[]).map(async m=>({...m,url:(await sb.storage.from('media').createSignedUrl(m.path,3600)).data?.signedUrl})));
-if(me)$('price').value=me.price}
-all('a[href="#join"].ghost').forEach(a=>a.textContent=user?'Account':'Log in');$('out').hidden=!user;gallery()}
-$('files').onchange=async e=>{const files=[...e.target.files];e.target.value='';if(need())return;
-if(!user)return toast('Please log in first');if(!me?.verified)return toast('Your age and identity must be verified before uploading');
-if(!$('ok').checked)return toast('Please tick the confirmation box first');
-for(const f of files){if(!/^(image|video)\//.test(f.type)||f.size>50e6){toast('Photos or videos up to 50 MB only');continue}
-toast('Uploading…');const path=`${user.id}/${crypto.randomUUID()}.${f.name.split('.').pop().replace(/\W/g,'')}`;
-let{error}=await sb.storage.from('media').upload(path,f);if(!error)({error}=await sb.from('media').insert({creator:user.id,path,kind:f.type.split('/')[0],vip:$('vis').value==='vip'}));
-toast(error?error.message:'Uploaded')}refresh()};
-$('form').onsubmit=async e=>{e.preventDefault();if(need())return;const email=$('email').value,password=$('pass').value;
-const{data,error}=login?await sb.auth.signInWithPassword({email,password}):await sb.auth.signUp({email,password,options:{data:{name:$('name').value,role:$('role').value}}});
-if(error)return toast(error.message);if(!data.session)return toast('Check your email to confirm your account');
-e.target.reset();await refresh();location.hash=me?.role==='creator'?'dashboard':'creators'};
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const bg=(e,path)=>{e.style.backgroundImage=path?`url("${sb.storage.from('profile').getPublicUrl(path).data.publicUrl}")`:''};
+function avatar(c){const a=el('div','av',c.avatar?'':c.name[0]);bg(a,c.avatar);a.style.backgroundSize='cover';return a}
+function lists(){all('.cards').forEach(g=>g.replaceChildren(...(creators.length?creators.map(c=>{const b=el('div','box'),ph=el('div','ph',c.avatar?'':c.name[0]),a=el('a','btn',`View · $${c.price}/mo`);bg(ph,c.avatar);a.href='#creator-'+c.id;b.append(ph,el('b','',c.name+' ✔'),el('p','',c.bio.slice(0,60)),a);return b}):[el('p','','No verified creators yet. Be the first.')])));
+const one=c=>{const a=el('a','on1');a.href='#creator-'+c.id;a.append(avatar(c),el('span','',c.name));return a};$('online').replaceChildren(...creators.map(one));$('online').style.animation=creators.length<5?'none':'';$('online').closest('.strip').previousElementSibling.textContent='Our creators'}
+async function posts(id,box,own){const{data,error}=await sb.from('media').select('*').eq('creator',id).order('created_at',{ascending:false});if(error)return toast(error.message);
+const cards=await Promise.all(data.map(async m=>{const b=el('div','box'),v=el(m.kind==='video'?'video':'img','media');v.src=(await sb.storage.from('media').createSignedUrl(m.path,3600)).data?.signedUrl||'';if(m.kind==='video')v.controls=true;else v.alt=m.caption||'Post';b.append(v,el('p','',(m.vip?'👑 ':'🌍 ')+m.caption));
+if(own){const a=el('button','btn',m.vip?'Make public':'Make VIP'),d=el('button','btn ghost','Delete');a.onclick=async()=>{const{error}=await sb.from('media').update({vip:!m.vip}).eq('id',m.id);error?toast(error.message):refresh()};d.onclick=async()=>{let{error}=await sb.storage.from('media').remove([m.path]);if(!error)({error}=await sb.from('media').delete().eq('id',m.id));error?toast(error.message):refresh()};b.append(a,' ',d)}return b}));
+if(!own){const total=(await sb.rpc('vip_count',{c:id})).data||0;for(let i=data.filter(m=>m.vip).length;i<total;i++)cards.push(el('div','box media','🔒 Subscribers only'))}
+box.replaceChildren(...(cards.length?cards:[el('p','','No posts yet.')]));return data.length}
+async function page(id){current=creators.find(c=>c.id===id)||(me?.id===id?me:null);if(!current){location.hash='creators';return}
+$('cname').textContent=current.name;$('cbio').textContent=current.bio;bg($('cover'),current.cover);$('cav').replaceWith(Object.assign(avatar(current),{id:'cav'}));
+const s=user?(await sb.from('subscriptions').select('expires_at').eq('fan',user.id).eq('creator',id).maybeSingle()).data:null,active=s&&new Date(s.expires_at)>new Date();
+$('sub').hidden=user?.id===id;$('sub').disabled=!!active;$('sub').textContent=active?'Subscribed ✔':`Subscribe $${current.price}/mo (TEST)`;await posts(id,$('cposts'),false)}
+function route(){const h=location.hash.slice(1);let id=['creators','join','dashboard'].includes(h)?h:h.startsWith('creator-')?'creator':'home';
+if(id==='dashboard'&&me?.role!=='creator'){id='join';toast('Log in with a creator account')}
+all('section').forEach(s=>s.classList.toggle('on',s.id===id));if(id==='creator')page(h.slice(8));scrollTo(0,0)}
+async function refresh(){user=(await sb.auth.getSession()).data.session?.user??null;me=null;
+const{data,error}=await sb.from('profiles').select('*').eq('role','creator').eq('verified',true);if(error)toast(error.message);creators=data||[];lists();
+if(user)me=(await sb.from('profiles').select('*').eq('id',user.id).single()).data;
+all('a[href="#dashboard"]').forEach(a=>a.hidden=me?.role!=='creator');all('a[href="#join"].ghost').forEach(a=>a.textContent=user?'Account':'Log in');$('out').hidden=!user;
+if(me?.role==='creator'){$('status').textContent=me.verified?'✔ Verified creator':'⏳ Waiting for age and identity verification. Posting is locked until then.';$('dname').value=me.name;$('bio').value=me.bio;$('price').value=me.price;$('mylink').href='#creator-'+me.id;
+$('nposts').textContent=await posts(me.id,$('gallery'),true)??0;const n=(await sb.from('subscriptions').select('*',{count:'exact',head:true}).eq('creator',me.id).gt('expires_at',new Date().toISOString())).count||0;$('nsubs').textContent=n;$('rev').textContent='$'+(n*me.price).toFixed(2);
+const p=(await sb.from('creator_private').select('*').eq('id',me.id).maybeSingle()).data;$('legal').value=p?.legal_name||'';$('birth').value=p?.birth_date||'';$('country').value=p?.country||''}
+route()}
+const done=(error,msg)=>{if(error)return toast(error.message);toast(msg);refresh()};
+async function send(bucket,f,max){if(!/^(image|video)\//.test(f.type)||f.size>max){toast('This file type or size is not allowed');return}const path=`${user.id}/${crypto.randomUUID()}.${f.name.split('.').pop().replace(/\W/g,'')}`;const{error}=await sb.storage.from(bucket).upload(path,f);if(error){toast(error.message);return}return path}
+$('files').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(!me.verified)return toast('Your account must be verified first');if(!$('ok').checked)return toast('Please tick the confirmation box first');toast('Uploading…');const path=await send('media',f,50e6);if(!path)return;const{error}=await sb.from('media').insert({creator:user.id,path,kind:f.type.split('/')[0],vip:$('vis').value==='vip',caption:$('caption').value});if(!error)$('caption').value='';done(error,'Posted')};
+$('prof').onsubmit=async e=>{e.preventDefault();const up={name:$('dname').value,bio:$('bio').value};for(const[input,col]of[['avatar','avatar'],['coverf','cover']]){const f=$(input).files[0];if(!f)continue;if(!me.verified)return toast('Photos unlock after verification');const path=await send('profile',f,5e6);if(!path)return;up[col]=path;$(input).value=''}done((await sb.from('profiles').update(up).eq('id',user.id)).error,'Profile saved')};
+$('info').onsubmit=async e=>{e.preventDefault();const{error}=await sb.from('creator_private').upsert({id:user.id,legal_name:$('legal').value,birth_date:$('birth').value,country:$('country').value});toast(error?'Could not save. You must be 18 or older.':'Saved')};
+$('pf').onsubmit=async e=>{e.preventDefault();done((await sb.from('profiles').update({price:+$('price').value}).eq('id',user.id)).error,'Price saved')};
+$('sub').onclick=async()=>{if(!user){location.hash='join';return toast('Create an account first')}if(!confirm('TEST subscription for 30 days. No money is charged. Continue?'))return;const{error}=await sb.rpc('test_subscribe',{c:current.id});if(error)return toast(error.message);toast('Test subscription active');page(current.id)};
+$('form').onsubmit=async e=>{e.preventDefault();const email=$('email').value,password=$('pass').value;const{data,error}=login?await sb.auth.signInWithPassword({email,password}):await sb.auth.signUp({email,password,options:{data:{name:$('name').value,role:$('role').value},emailRedirectTo:location.origin+location.pathname}});if(error)return toast(error.message);if(!data.session)return toast('Check your email to confirm your account');e.target.reset();await refresh();location.hash=me?.role==='creator'?'dashboard':'creators'};
 $('mode').onclick=()=>{login=!login;$('role').hidden=$('name').hidden=login;$('name').required=!login;$('mode').textContent=login?'Create a new account':'I already have an account'};
-$('out').onclick=async()=>{await sb.auth.signOut();refresh()};
-$('pf').onsubmit=async e=>{e.preventDefault();if(need())return;if(!user)return toast('Please log in first');const{error}=await sb.from('profiles').update({price:+$('price').value}).eq('id',user.id);toast(error?error.message:'Price saved')};
-function tab(n){all('[data-p]').forEach(p=>p.hidden=p.dataset.p!==n);all('.side button').forEach(b=>b.classList.toggle('on',b.dataset.t===n))}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.t)tab(b.dataset.t);if(b.id==='view'){visitor=!visitor;b.textContent=visitor?'Back to editing':'View as visitor';gallery()}if(b.classList.contains('demo'))toast('Payments are not active yet')});
-$('yes').onclick=()=>{$('gate').hidden=true;save('adult',1)};
+$('out').onclick=async()=>{await sb.auth.signOut();location.hash='home';refresh()};
+document.addEventListener('click',e=>{const n=e.target.closest('button')?.dataset.t;if(!n)return;all('[data-p]').forEach(p=>p.hidden=p.dataset.p!==n);all('.side button').forEach(b=>b.classList.toggle('on',b.dataset.t===n))});
+$('yes').onclick=()=>{$('gate').hidden=true;try{localStorage.setItem('adult','1')}catch(e){}};
 $('no').onclick=()=>$('nomsg').textContent='You can close this page.';
-if(load('adult',0))$('gate').hidden=true;
-function route(){const h=location.hash.slice(1);const id=['creators','join','dashboard'].includes(h)?h:'home';all('section').forEach(s=>s.classList.toggle('on',s.id===id));scrollTo(0,0)}
-addEventListener('hashchange',route);cards(demo);online(demo);paint();route();refresh();
+try{if(localStorage.getItem('adult'))$('gate').hidden=true}catch(e){}
+addEventListener('hashchange',route);refresh();
