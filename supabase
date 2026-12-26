@@ -1,1 +1,24 @@
 
+create table public.profiles(id uuid primary key references auth.users on delete cascade, name text not null, role text not null default 'fan' check(role in('fan','creator')), price numeric(8,2) not null default 14.99 check(price>0), verified boolean not null default false);
+create table public.media(id bigint generated always as identity primary key, creator uuid not null references public.profiles on delete cascade, path text not null unique, kind text not null check(kind in('image','video')), vip boolean not null default false, created_at timestamptz not null default now());
+-- written only by the server or the dashboard, never by the browser
+create table public.subscriptions(fan uuid references public.profiles on delete cascade, creator uuid references public.profiles on delete cascade, expires_at timestamptz not null, primary key(fan,creator));
+alter table public.profiles enable row level security;
+alter table public.media enable row level security;
+alter table public.subscriptions enable row level security;
+revoke update on public.profiles from anon, authenticated;
+grant update(name,price) on public.profiles to authenticated;
+create policy p_read on public.profiles for select using (verified or id=auth.uid());
+create policy p_edit on public.profiles for update using (id=auth.uid());
+create policy s_read on public.subscriptions for select using (fan=auth.uid() or creator=auth.uid());
+create policy m_read on public.media for select using (not vip or creator=auth.uid() or exists(select 1 from public.subscriptions s where s.creator=media.creator and s.fan=auth.uid() and s.expires_at>now()));
+create policy m_add on public.media for insert with check (creator=auth.uid() and path like auth.uid()::text||'/%' and exists(select 1 from public.profiles where id=auth.uid() and verified and role='creator'));
+create policy m_edit on public.media for update using (creator=auth.uid()) with check (creator=auth.uid() and path like auth.uid()::text||'/%');
+create policy m_del on public.media for delete using (creator=auth.uid());
+create function public.new_user() returns trigger language plpgsql security definer set search_path='' as $$
+begin insert into public.profiles(id,name,role) values(new.id, coalesce(nullif(new.raw_user_meta_data->>'name',''),'User'), case when new.raw_user_meta_data->>'role'='creator' then 'creator' else 'fan' end); return new; end $$;
+create trigger on_signup after insert on auth.users for each row execute function public.new_user();
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('media','media',false,52428800,array['image/*','video/*']);
+create policy f_add on storage.objects for insert to authenticated with check (bucket_id='media' and (storage.foldername(name))[1]=auth.uid()::text and exists(select 1 from public.profiles where id=auth.uid() and verified and role='creator'));
+create policy f_read on storage.objects for select using (bucket_id='media' and ((storage.foldername(name))[1]=auth.uid()::text or exists(select 1 from public.media m where m.path=name)));
+create policy f_del on storage.objects for delete to authenticated using (bucket_id='media' and (storage.foldername(name))[1]=auth.uid()::text);
